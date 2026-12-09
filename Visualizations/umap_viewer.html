@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UMAP viewer</title>
+<style>
+  :root {
+    --bg: #fafaf8; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #dcdcd6; --accent: #1b6ca8;
+    --ring: #111111;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16171a; --panel: #1e2024; --ink: #ececea; --muted: #9a9a94; --line: #34363b; --accent: #5ea8e0; --ring: #ffffff; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+  header .spacer { flex: 1; }
+  button, .btn { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover, .btn:hover { border-color: var(--accent); }
+  main { flex: 1; display: flex; min-height: 0; }
+  aside { width: 270px; flex: none; overflow-y: auto; padding: 12px 14px; border-right: 1px solid var(--line); background: var(--panel); }
+  aside h2 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+  aside h2:first-child { margin-top: 0; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  .row label { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; min-width: 0; }
+  .row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .row .only { visibility: hidden; font-size: 11px; padding: 0 6px; border-radius: 4px; }
+  .row:hover .only { visibility: visible; }
+  .sw { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .mini { display: flex; gap: 6px; margin-bottom: 4px; }
+  .mini button { font-size: 12px; padding: 2px 8px; }
+  .shape { width: 14px; height: 14px; flex: none; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 14px; }
+  .slider { display: flex; align-items: center; gap: 8px; }
+  .slider input { flex: 1; }
+  #stage { flex: 1; position: relative; min-width: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  canvas.drag { cursor: grabbing; }
+  .zoom { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .zoom button { width: 32px; height: 32px; padding: 0; font-size: 16px; }
+  #tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; max-width: 240px; }
+  #tip b { font-weight: 600; }
+  #tip .k { color: var(--muted); }
+  #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+  #empty .box { border: 2px dashed var(--line); border-radius: 14px; padding: 36px 44px; max-width: 460px; }
+  #empty .big { font-size: 17px; font-weight: 600; margin-bottom: 6px; }
+  #empty p { color: var(--muted); margin: 6px 0 14px; }
+  #empty.over .box { border-color: var(--accent); }
+  #err { color: #c0392b; margin-top: 10px; font-size: 13px; }
+  input[type=file] { display: none; }
+  @media (max-width: 720px) { main { flex-direction: column-reverse; } aside { width: 100%; max-height: 40%; border-right: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>UMAP viewer</h1>
+  <span class="count" id="count"></span>
+  <span class="spacer"></span>
+  <label class="btn" for="file">Load objects.csv</label>
+  <input type="file" id="file" accept=".csv,text/csv">
+</header>
+<main>
+  <aside id="side" hidden>
+    <h2>Class</h2>
+    <div class="mini"><button id="all">All</button><button id="none">None</button></div>
+    <div id="classes"></div>
+
+    <h2>Outcome</h2>
+    <div id="outcomes"></div>
+
+    <h2>Point size</h2>
+    <div class="slider"><input type="range" id="size" min="0.5" max="2.5" step="0.1" value="1"></div>
+
+    <p class="note">Axes are arbitrary. Read closeness and overlap between groups, not distances or cluster sizes. Scroll to zoom, drag to pan, double-click to zoom in.</p>
+  </aside>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div class="zoom" id="zoom" hidden>
+      <button id="zin" title="Zoom in">+</button>
+      <button id="zout" title="Zoom out">&minus;</button>
+      <button id="zfit" title="Reset view" style="font-size:12px">fit</button>
+    </div>
+    <div id="tip"></div>
+    <div id="empty">
+      <div class="box">
+        <div class="big">Drop objects.csv here</div>
+        <p>The file written by <code>embed_knn.py</code>. It is read in your browser and never uploaded.</p>
+        <label class="btn" for="file">Choose file</label>
+        <div id="err"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+const PALETTE = {
+  "pedestrian": "#0072B2",
+  "people": "#56B4E9",
+  "bicycle": "#00A651",
+  "car": "#E66100",
+  "van": "#F0D000",
+  "truck": "#8C2D04",
+  "tricycle": "#FF1493",
+  "awning-tricycle": "#006D77",
+  "bus": "#D00000",
+  "motor": "#7B2CBF",
+  "others": "#555555",
+  "background": "#B0B0B0"
+};
+
+
+const FALLBACK = ["#4e79a7","#f28e2b","#59a14f","#b07aa1","#9c755f","#bab0ac","#e15759","#76b7b2"];
+const OUTCOMES = ["correct", "confused", "missed"];
+const OCC = ["none", "partial", "heavy"];
+
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+let D = null;                   // dataset
+let view = { k: 1, tx: 0, ty: 0 };
+let fit = null;
+let sizeMul = 1;
+let hover = -1;
+const classOn = [];             // per class index
+const outOn = { correct: true, confused: true, missed: true };
+
+// ---------- CSV ----------
+function parseCSV(text) {
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(f); f = ""; }
+    else if (c === "\n") { row.push(f); rows.push(row); row = []; f = ""; }
+    else if (c !== "\r") f += c;
+  }
+  if (f.length || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+
+function load(text) {
+  let rows = parseCSV(text);
+  const head = rows.shift().map(s => s.trim());
+  const col = n => head.indexOf(n);
+  for (const need of ["u1", "u2", "name", "outcome"])
+    if (col(need) < 0) throw new Error(`Column "${need}" not found. Is this objects.csv from embed_knn.py?`);
+  const iU1 = col("u1"), iU2 = col("u2"), iN = col("name"), iO = col("outcome");
+  const iSize = col("size"), iOcc = col("occ"), iPred = col("pred"), iCls = col("cls"), iSame = col("nn_same");
+  rows = rows.filter(r => r.length >= head.length - 1 && r[iU1] !== "");
+  const n = rows.length;
+
+  // class order = class id order if available
+  const first = new Map();
+  rows.forEach(r => {
+    const id = iCls >= 0 ? +r[iCls] : first.size;
+    if (!first.has(r[iN])) first.set(r[iN], id);
+  });
+  const names = [...first.entries()].sort((a, b) => a[1] - b[1]).map(e => e[0]);
+  const idToName = {};
+  if (iCls >= 0) rows.forEach(r => { idToName[+r[iCls]] = r[iN]; });
+  const cIndex = Object.fromEntries(names.map((nm, i) => [nm, i]));
+
+  const x = new Float32Array(n), y = new Float32Array(n), c = new Uint8Array(n), o = new Uint8Array(n);
+  const size = new Float32Array(n), occ = new Int8Array(n), pred = new Int16Array(n), same = new Float32Array(n);
+  rows.forEach((r, i) => {
+    x[i] = +r[iU1]; y[i] = +r[iU2]; c[i] = cIndex[r[iN]];
+    const oi = OUTCOMES.indexOf(r[iO]); o[i] = oi < 0 ? 3 : oi;     // 3 = background / other
+    size[i] = iSize >= 0 ? +r[iSize] : NaN;
+    occ[i] = iOcc >= 0 ? +r[iOcc] : -1;
+    pred[i] = iPred >= 0 ? +r[iPred] : -1;
+    same[i] = iSame >= 0 ? +r[iSame] : NaN;
+  });
+  let fb = 0;
+  const colors = names.map(nm => PALETTE[nm] || FALLBACK[fb++ % FALLBACK.length]);
+  const counts = names.map((_, k) => 0);
+  for (let i = 0; i < n; i++) counts[c[i]]++;
+  const byClass = names.map(() => []);
+  for (let i = 0; i < n; i++) byClass[c[i]].push(i);
+
+  D = { n, x, y, c, o, size, occ, pred, same, names, idToName, colors, counts, byClass,
+        hasSize: iSize >= 0, hasOcc: iOcc >= 0, hasSame: iSame >= 0 };
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, x[i]); x1 = Math.max(x1, x[i]); y0 = Math.min(y0, y[i]); y1 = Math.max(y1, y[i]); }
+  D.bbox = [x0, x1, y0, y1];
+  names.forEach((_, i) => classOn[i] = true);
+  buildUI(); $("empty").style.display = "none"; $("side").hidden = false; $("zoom").hidden = false;
+  resize(); fitView(); draw(); updateCount();
+}
+
+// ---------- UI ----------
+function shapeSvg(kind) {
+  const s = { correct: '<circle cx="7" cy="7" r="3.2" fill="currentColor" fill-opacity=".45"/>',
+    confused: '<path d="M7 2 L12 7 L7 12 L2 7 Z" fill="currentColor"/>',
+    missed: '<path d="M3 3 L11 11 M11 3 L3 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' }[kind];
+  return `<svg class="shape" viewBox="0 0 14 14" aria-hidden="true">${s}</svg>`;
+}
+function buildUI() {
+  const box = $("classes"); box.innerHTML = "";
+  D.names.forEach((nm, i) => {
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = `<label><input type="checkbox" checked data-i="${i}"><span class="sw" style="background:${D.colors[i]}"></span><span class="nm">${nm}</span></label><span class="n">${D.counts[i].toLocaleString()}</span><button class="only" data-only="${i}">only</button>`;
+    box.appendChild(row);
+  });
+  const ob = $("outcomes"); ob.innerHTML = "";
+  OUTCOMES.forEach(k => {
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = `<label><input type="checkbox" checked data-o="${k}">${shapeSvg(k)}<span class="nm">${k}</span></label>`;
+    ob.appendChild(row);
+  });
+}
+$("side").addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.i !== undefined) classOn[+t.dataset.i] = t.checked;
+  if (t.dataset.o) outOn[t.dataset.o] = t.checked;
+  draw(); updateCount();
+});
+$("side").addEventListener("click", e => {
+  const t = e.target;
+  if (t.dataset.only !== undefined) {
+    classOn.fill(false); classOn[+t.dataset.only] = true; syncChecks(); draw(); updateCount();
+  }
+});
+$("all").onclick = () => { classOn.fill(true); syncChecks(); draw(); updateCount(); };
+$("none").onclick = () => { classOn.fill(false); syncChecks(); draw(); updateCount(); };
+function syncChecks() { document.querySelectorAll("[data-i]").forEach(el => el.checked = classOn[+el.dataset.i]); }
+$("size").oninput = e => { sizeMul = +e.target.value; draw(); };
+
+function visible(i) {
+  if (!classOn[D.c[i]]) return false;
+  const o = D.o[i];
+  return o === 3 || outOn[OUTCOMES[o]];
+}
+function updateCount() {
+  let v = 0; for (let i = 0; i < D.n; i++) if (visible(i)) v++;
+  $("count").textContent = `${v.toLocaleString()} of ${D.n.toLocaleString()} objects shown`;
+}
+
+// ---------- drawing ----------
+let W = 0, H = 0, dpr = 1;
+function resize() {
+  const r = $("stage").getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1; W = r.width; H = r.height;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+}
+function fitView() {
+  const [x0, x1, y0, y1] = D.bbox, pad = 40;
+  const k = Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - 2 * pad) / (y1 - y0 || 1));
+  fit = { k, tx: W / 2 - k * (x0 + x1) / 2, ty: H / 2 - k * (y0 + y1) / 2 };
+  view = { ...fit };
+}
+const sx = x => x * view.k + view.tx, sy = y => y * view.k + view.ty;
+
+function draw() {
+  if (!D) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const zoomBoost = Math.min(2.2, Math.max(1, Math.pow(view.k / fit.k, 0.3)));
+  const r = 2.2 * sizeMul * zoomBoost;
+  const passes = ["dots", "diamonds", "crosses"];
+  for (const pass of passes) {
+    for (let ci = 0; ci < D.names.length; ci++) {
+      if (!classOn[ci]) continue;
+      const col = D.colors[ci];
+      ctx.beginPath();
+      let any = false;
+      for (const i of D.byClass[ci]) {
+        const o = D.o[i];
+        const kind = o === 1 ? "diamonds" : o === 2 ? "crosses" : "dots";
+        if (kind !== pass) continue;
+        if (o < 3 && !outOn[OUTCOMES[o]]) continue;
+        const px = sx(D.x[i]), py = sy(D.y[i]);
+        if (px < -10 || px > W + 10 || py < -10 || py > H + 10) continue;
+        any = true;
+        if (pass === "dots") { ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, 6.2832); }
+        else if (pass === "diamonds") { const d = r * 1.9; ctx.moveTo(px, py - d); ctx.lineTo(px + d, py); ctx.lineTo(px, py + d); ctx.lineTo(px - d, py); ctx.closePath(); }
+        else { const d = r * 1.6; ctx.moveTo(px - d, py - d); ctx.lineTo(px + d, py + d); ctx.moveTo(px + d, py - d); ctx.lineTo(px - d, py + d); }
+      }
+      if (!any) continue;
+      if (pass === "dots") { ctx.globalAlpha = 0.4; ctx.fillStyle = col; ctx.fill(); }
+      else if (pass === "diamonds") { ctx.globalAlpha = 0.95; ctx.fillStyle = col; ctx.fill(); }
+      else { ctx.globalAlpha = 0.95; ctx.strokeStyle = col; ctx.lineWidth = 1.8 * Math.sqrt(sizeMul); ctx.lineCap = "round"; ctx.stroke(); }
+    }
+  }
+  ctx.globalAlpha = 1;
+  if (hover >= 0 && visible(hover)) {
+    ctx.beginPath(); ctx.arc(sx(D.x[hover]), sy(D.y[hover]), r * 2.6 + 2, 0, 6.2832);
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--ring"); ctx.lineWidth = 2; ctx.stroke();
+  }
+}
+
+// ---------- interaction ----------
+function zoomAt(px, py, f) {
+  const nk = Math.min(Math.max(view.k * f, fit.k * 0.5), fit.k * 400);
+  f = nk / view.k;
+  view.tx = px - (px - view.tx) * f; view.ty = py - (py - view.ty) * f; view.k = nk;
+  draw();
+}
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0016));
+}, { passive: false });
+cv.addEventListener("dblclick", e => { const r = cv.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, 2); });
+$("zin").onclick = () => zoomAt(W / 2, H / 2, 1.6);
+$("zout").onclick = () => zoomAt(W / 2, H / 2, 1 / 1.6);
+$("zfit").onclick = () => { view = { ...fit }; draw(); };
+
+let drag = null;
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty }; cv.classList.add("drag"); $("tip").style.display = "none"; });
+cv.addEventListener("pointerup", () => { drag = null; cv.classList.remove("drag"); });
+let pending = null;
+cv.addEventListener("pointermove", e => {
+  if (!D) return;
+  if (drag) { view.tx = drag.tx + e.clientX - drag.x; view.ty = drag.ty + e.clientY - drag.y; draw(); return; }
+  pending = e;
+  if (!pending._raf) requestAnimationFrame(() => { const ev = pending; pending = null; if (ev) hit(ev); });
+  e._raf = true;
+});
+cv.addEventListener("pointerleave", () => { hover = -1; $("tip").style.display = "none"; draw(); });
+
+function hit(e) {
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  let best = -1, bd = 81;   // 9 px radius
+  for (let i = 0; i < D.n; i++) {
+    if (!visible(i)) continue;
+    const dx = sx(D.x[i]) - mx; if (dx > 9 || dx < -9) continue;
+    const dy = sy(D.y[i]) - my; if (dy > 9 || dy < -9) continue;
+    const d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = i; }
+  }
+  if (best !== hover) { hover = best; draw(); }
+  const tip = $("tip");
+  if (best < 0) { tip.style.display = "none"; return; }
+  const i = best, o = D.o[i];
+  let h = `<div><span class="sw" style="display:inline-block;background:${D.colors[D.c[i]]};vertical-align:-1px"></span> <b>${D.names[D.c[i]]}</b></div>`;
+  if (o < 3) {
+    h += `<div><span class="k">outcome</span> ${OUTCOMES[o]}`;
+    if (o === 1 && D.pred[i] >= 0) h += ` &rarr; predicted <b>${D.idToName[D.pred[i]] ?? D.pred[i]}</b>`;
+    h += `</div>`;
+  }
+  if (D.hasSize && !isNaN(D.size[i])) h += `<div><span class="k">size</span> ${D.size[i].toFixed(0)} px</div>`;
+  if (D.hasOcc && D.occ[i] >= 0) h += `<div><span class="k">occlusion</span> ${OCC[D.occ[i]] ?? D.occ[i]}</div>`;
+  if (D.hasSame && !isNaN(D.same[i]) && o < 3) h += `<div><span class="k">same-class neighbours</span> ${(D.same[i] * 100).toFixed(0)}%</div>`;
+  tip.innerHTML = h; tip.style.display = "block";
+  const sr = $("stage").getBoundingClientRect();
+  let tx = e.clientX - sr.left + 14, ty = e.clientY - sr.top + 14;
+  if (tx + 250 > sr.width) tx -= 270; if (ty + 120 > sr.height) ty -= 130;
+  tip.style.left = tx + "px"; tip.style.top = ty + "px";
+}
+
+addEventListener("resize", () => { if (!D) return; const oldFit = fit; resize(); const rel = view.k / oldFit.k; fitView(); view.k = fit.k * rel; draw(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => draw());
+
+// ---------- file loading ----------
+function readFile(f) {
+  $("err").textContent = "";
+  const rd = new FileReader();
+  rd.onload = () => { try { load(rd.result); } catch (err) { $("err").textContent = err.message; $("empty").style.display = ""; } };
+  rd.readAsText(f);
+}
+$("file").addEventListener("change", e => { if (e.target.files[0]) readFile(e.target.files[0]); e.target.value = ""; });
+["dragover", "dragenter"].forEach(t => addEventListener(t, e => { e.preventDefault(); $("empty").classList.add("over"); }));
+["dragleave", "drop"].forEach(t => addEventListener(t, e => { e.preventDefault(); $("empty").classList.remove("over"); }));
+addEventListener("drop", e => { if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); });
+resize();
+</script>
+</body>
+</html>
