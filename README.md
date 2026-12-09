@@ -30,3 +30,9 @@ YOLO11m official website: https://docs.ultralytics.com/models/yolo11
 
 ## Research
 - [https://arxiv.org/pdf/2410.22898](https://arxiv.org/pdf/2410.22898)
+
+## Notebooks
+- Phase 1, Human only pair: root/Notebooks/FarkasVisDrone50_YOLO11m_Vis.ipynb
+- Phase 1, AI aided pair : root/Notebooks/VisDrone_Phase1_Analysis.ipynb
+- Phase 2, Human only pair: root/Notebooks/Phase_2_Human_only_pair.ipynb
+- Phase 2, AI aided pair : root/Notebooks/Farkas_AI&Viz_phase_2_AI.ipynb, root/Notebooks/VisDrone50_Phase2_Analysis_Rahman_k12351200.ipynb
